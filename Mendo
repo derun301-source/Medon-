@@ -1,0 +1,818 @@
+-- Mendo Hub Extended |
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+local HttpService = game:GetService("HttpService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+getgenv().MendoHub = getgenv().MendoHub or {}
+local Hub = getgenv().MendoHub
+
+Hub.Defaults = {
+    Boxes = false, Names = false, Roles = false, Distance = false,
+    Health = false, Tracers = false, Chams = false, OffScreen = false,
+    CoinESP = false, GunESP = false, TrapESP = false,
+    CoinFarm = false, CoinMode = "Step", Magnet = false, MagnetRadius = 25,
+    AutoGrabGun = false, AntiAFK = true, LobbyFarm = false,
+    SpeedEnabled = false, WalkSpeed = 24, JumpEnabled = false, JumpPower = 65,
+    InfJump = false, Bhop = false, Noclip = false, Fly = false,
+    FlySpeed = 50, Spinbot = false, SpinSpeed = 25,
+    SheriffAimbot = false, TriggerBot = false, SilentBot = false, AutoKill = false,
+    Fullbright = false, NoFog = false, FOVEnabled = false, FOVValue = 85,
+    Xray = false, LowDetail = false,
+    MenuKey = "RightShift", AccentColor = { 142, 134, 176 },
+    Watermark = true, KeybindList = false, Notifications = true,
+    AutoSave = true, ActiveProfile = "Default",
+}
+
+Hub.State = Hub.State or {}
+for k, v in pairs(Hub.Defaults) do
+    if Hub.State[k] == nil then
+        Hub.State[k] = typeof(v) == "table" and { unpack(v) } or v
+    end
+end
+
+Hub.Profiles = Hub.Profiles or {
+    Default = {},
+    Legit = { Roles = true, GunESP = true, AntiAFK = true, Fullbright = true, NoFog = true, Watermark = true },
+    Farm = { CoinFarm = true, Magnet = true, AntiAFK = true, LobbyFarm = true, LowDetail = true, Watermark = true },
+}
+
+function Hub.GetAccentColor()
+    local c = Hub.State.AccentColor or { 142, 134, 176 }
+    return Color3.fromRGB(c[1] or 142, c[2] or 134, c[3] or 176)
+end
+
+local notifHolder = nil
+
+function Hub.Notify(titleText, bodyText)
+    if not Hub.State.Notifications then return end
+    pcall(function()
+        if not notifHolder then return end
+        local card = Instance.new("Frame")
+        card.Size = UDim2.new(1, 0, 0, 50)
+        card.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+        card.BorderSizePixel = 0
+        card.Parent = notifHolder
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+        Instance.new("UIStroke", card).Color = Hub.GetAccentColor()
+
+        local tLbl = Instance.new("TextLabel")
+        tLbl.Size = UDim2.new(1, -12, 0, 18)
+        tLbl.Position = UDim2.new(0, 8, 0, 4)
+        tLbl.BackgroundTransparency = 1
+        tLbl.Text = tostring(titleText)
+        tLbl.TextColor3 = Color3.fromRGB(245, 245, 250)
+        tLbl.Font = Enum.Font.GothamBold
+        tLbl.TextSize = 12
+        tLbl.TextXAlignment = Enum.TextXAlignment.Left
+        tLbl.Parent = card
+
+        local bLbl = Instance.new("TextLabel")
+        bLbl.Size = UDim2.new(1, -12, 0, 20)
+        bLbl.Position = UDim2.new(0, 8, 0, 24)
+        bLbl.BackgroundTransparency = 1
+        bLbl.Text = tostring(bodyText)
+        bLbl.TextColor3 = Color3.fromRGB(185, 185, 198)
+        bLbl.Font = Enum.Font.Gotham
+        bLbl.TextSize = 11
+        bLbl.TextXAlignment = Enum.TextXAlignment.Left
+        bLbl.Parent = card
+
+        task.delay(3, function()
+            if card and card.Parent then card:Destroy() end
+        end)
+    end)
+end
+
+function Hub.SaveConfig()
+    if not Hub.State.AutoSave then return end
+    pcall(function()
+        local prof = Hub.State.ActiveProfile or "Default"
+        local copy = {}
+        for k, v in pairs(Hub.State) do
+            copy[k] = typeof(v) == "table" and { unpack(v) } or v
+        end
+        Hub.Profiles[prof] = copy
+        if typeof(writefile) == "function" then
+            writefile("MendoHub_" .. prof .. ".json", HttpService:JSONEncode(copy))
+        end
+    end)
+end
+
+function Hub.LoadProfile(profileName)
+    Hub.State.ActiveProfile = profileName
+    local src = Hub.Profiles[profileName]
+    if typeof(readfile) == "function" and typeof(isfile) == "function" then
+        local fileName = "MendoHub_" .. profileName .. ".json"
+        if isfile(fileName) then
+            pcall(function()
+                local decoded = HttpService:JSONDecode(readfile(fileName))
+                if typeof(decoded) == "table" then src = decoded end
+            end)
+        end
+    end
+    for k, def in pairs(Hub.Defaults) do
+        if src and src[k] ~= nil then
+            Hub.State[k] = typeof(def) == "table" and { unpack(src[k]) } or src[k]
+        else
+            Hub.State[k] = typeof(def) == "table" and { unpack(def) } or def
+        end
+    end
+    Hub.Notify("Profile", "Loaded: " .. tostring(profileName))
+end
+
+function Hub.GetCharacter(plr) return (plr or LocalPlayer).Character end
+function Hub.GetRoot(plr) local c = Hub.GetCharacter(plr) return c and c:FindFirstChild("HumanoidRootPart") end
+function Hub.GetHumanoid(plr) local c = Hub.GetCharacter(plr) return c and c:FindFirstChildOfClass("Humanoid") end
+
+function Hub.GetRole(plr)
+    if not plr or not plr.Parent then return "Innocent" end
+    local char = Hub.GetCharacter(plr)
+    local backpack = plr:FindFirstChildOfClass("Backpack")
+    local function scan(box)
+        if not box then return nil end
+        for _, item in ipairs(box:GetChildren()) do
+            if item:IsA("Tool") then
+                local n = string.lower(item.Name)
+                if string.find(n, "knife") or string.find(n, "blade") then return "Murderer"
+                elseif string.find(n, "gun") or string.find(n, "revolver") or string.find(n, "pistol") then return "Sheriff" end
+            end
+        end
+        return nil
+    end
+    return scan(char) or scan(backpack) or "Innocent"
+end
+
+Hub.RoleColors = {
+    Murderer = Color3.fromRGB(235, 64, 52),
+    Sheriff = Color3.fromRGB(66, 138, 245),
+    Innocent = Color3.fromRGB(68, 208, 112),
+}
+
+function Hub.FindDroppedGun()
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj.Name == "GunDrop" then
+            if obj:IsA("BasePart") then return obj
+            elseif obj:IsA("Model") then return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true) end
+        end
+    end
+    return nil
+end
+
+function Hub.FindAllCoins()
+    local coins = {}
+    local container = Workspace:FindFirstChild("CoinContainer", true)
+    local pool = container and container:GetDescendants() or Workspace:GetDescendants()
+    for _, obj in ipairs(pool) do
+        if obj:IsA("BasePart") and obj.Transparency < 0.95 and string.find(string.lower(obj.Name), "coin") then
+            table.insert(coins, obj)
+        end
+    end
+    return coins
+end
+
+function Hub.FindNearestCoin()
+    local root = Hub.GetRoot()
+    if not root then return nil end
+    local best, bestDist = nil, math.huge
+    for _, coin in ipairs(Hub.FindAllCoins()) do
+        local d = (coin.Position - root.Position).Magnitude
+        if d > 0.5 and d < bestDist then bestDist = d; best = coin end
+    end
+    return best
+end
+
+function Hub.FindTraps()
+    local traps = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and string.find(string.lower(obj.Name), "trap") then
+            table.insert(traps, obj)
+        end
+    end
+    return traps
+end
+
+function Hub.FindMurderer()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and Hub.GetRole(plr) == "Murderer" then
+            local char = Hub.GetCharacter(plr)
+            local r = Hub.GetRoot(plr)
+            local h = Hub.GetHumanoid(plr)
+            if char and r and h and h.Health > 0 then
+                return plr, r, char:FindFirstChild("Head") or r
+            end
+        end
+    end
+    return nil, nil, nil
+end
+
+function Hub.GetSilentTargetPart()
+    local role = Hub.GetRole(LocalPlayer)
+    if role == "Sheriff" then
+        local _, _, murdPart = Hub.FindMurderer()
+        return murdPart
+    elseif role == "Murderer" then
+        local root = Hub.GetRoot()
+        if not root then return nil end
+        local bestPart, bestDist = nil, math.huge
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local char = Hub.GetCharacter(plr)
+                local r = Hub.GetRoot(plr)
+                local h = Hub.GetHumanoid(plr)
+                if char and r and h and h.Health > 0 then
+                    local d = (r.Position - root.Position).Magnitude
+                    if d < bestDist then bestDist = d; bestPart = char:FindFirstChild("Head") or r end
+                end
+            end
+        end
+        return bestPart
+    end
+    return nil
+end
+
+pcall(function()
+    if typeof(hookmetamethod) ~= "function" or typeof(getnamecallmethod) ~= "function" then return end
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if Hub.State.SilentBot and self == Workspace and (method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") then
+            local targetPart = Hub.GetSilentTargetPart()
+            if targetPart then
+                local args = { ... }
+                if method == "Raycast" and typeof(args[1]) == "Vector3" then
+                    args[2] = (targetPart.Position - args[1]).Unit * 500
+                    return oldNamecall(self, unpack(args))
+                elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList") and typeof(args[1]) == "Ray" then
+                    local origin = args[1].Origin
+                    args[1] = Ray.new(origin, (targetPart.Position - origin).Unit * 500)
+                    return oldNamecall(self, unpack(args))
+                end
+            end
+        end
+        return oldNamecall(self, ...)
+    end)
+end)
+
+local espGui = Instance.new("ScreenGui")
+espGui.Name = "MendoESP"
+espGui.ResetOnSpawn = false
+espGui.IgnoreGuiInset = true
+espGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local PlayerVisuals, ChamsHighlights, ItemBillboards = {}, {}, {}
+
+local function clearItemBillboards()
+    for _, bb in ipairs(ItemBillboards) do
+        if bb and bb.Parent then bb:Destroy() end
+    end
+    table.clear(ItemBillboards)
+end
+
+local function makeItemBillboard(adornee, textStr, col)
+    local bb = Instance.new("BillboardGui")
+    bb.Adornee = adornee
+    bb.Size = UDim2.new(0, 96, 0, 22)
+    bb.AlwaysOnTop = true
+    bb.StudsOffset = Vector3.new(0, 1.5, 0)
+    bb.Parent = espGui
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 1, 0)
+    lbl.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    lbl.BackgroundTransparency = 0.3
+    lbl.TextColor3 = col
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 11
+    lbl.Text = textStr
+    lbl.Parent = bb
+    Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
+    table.insert(ItemBillboards, bb)
+end
+
+local function ensurePlayerVisual(plr)
+    if PlayerVisuals[plr] then return PlayerVisuals[plr] end
+    local box = Instance.new("Frame")
+    box.BackgroundTransparency = 1; box.BorderSizePixel = 0; box.Visible = false; box.Parent = espGui
+    local boxStroke = Instance.new("UIStroke", box); boxStroke.Thickness = 1.5
+
+    local hpBack = Instance.new("Frame")
+    hpBack.BackgroundColor3 = Color3.fromRGB(20, 20, 24); hpBack.BorderSizePixel = 0; hpBack.Visible = false; hpBack.Parent = espGui
+    local hpFill = Instance.new("Frame")
+    hpFill.Size = UDim2.new(1, 0, 1, 0); hpFill.BackgroundColor3 = Color3.fromRGB(68, 208, 112); hpFill.BorderSizePixel = 0; hpFill.Parent = hpBack
+
+    local infoLbl = Instance.new("TextLabel")
+    infoLbl.BackgroundTransparency = 1; infoLbl.TextColor3 = Color3.fromRGB(245, 245, 250); infoLbl.Font = Enum.Font.GothamBold; infoLbl.TextSize = 11; infoLbl.Visible = false; infoLbl.Parent = espGui
+
+    local tracer = Instance.new("Frame")
+    tracer.BackgroundColor3 = Color3.fromRGB(245, 245, 250); tracer.BorderSizePixel = 0; tracer.AnchorPoint = Vector2.new(0.5, 0.5); tracer.Visible = false; tracer.Parent = espGui
+
+    local arrow = Instance.new("TextLabel")
+    arrow.Size = UDim2.new(0, 28, 0, 28); arrow.AnchorPoint = Vector2.new(0.5, 0.5); arrow.BackgroundColor3 = Color3.fromRGB(22, 22, 26); arrow.TextColor3 = Color3.fromRGB(255, 255, 255); arrow.Font = Enum.Font.GothamBold; arrow.TextSize = 13; arrow.Text = ">"; arrow.Visible = false; arrow.Parent = espGui
+    Instance.new("UICorner", arrow).CornerRadius = UDim.new(1, 0)
+
+    local v = { box = box, boxStroke = boxStroke, hpBack = hpBack, hpFill = hpFill, infoLbl = infoLbl, tracer = tracer, arrow = arrow }
+    PlayerVisuals[plr] = v
+    return v
+end
+
+local function hidePlayerVisual(v)
+    if not v then return end
+    v.box.Visible = false; v.hpBack.Visible = false; v.infoLbl.Visible = false; v.tracer.Visible = false; v.arrow.Visible = false
+end
+
+function Hub.ClearESP()
+    for _, v in pairs(PlayerVisuals) do hidePlayerVisual(v) end
+    for plr, hl in pairs(ChamsHighlights) do
+        if hl and hl.Parent then hl:Destroy() end
+        ChamsHighlights[plr] = nil
+    end
+    clearItemBillboards()
+end
+
+function Hub.UpdateESP()
+    local st = Hub.State
+    local myRoot = Hub.GetRoot()
+    local vpSize = Camera.ViewportSize
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local char = Hub.GetCharacter(plr)
+            local root = Hub.GetRoot(plr)
+            local hum = Hub.GetHumanoid(plr)
+            local role = Hub.GetRole(plr)
+            local col = Hub.RoleColors[role] or Hub.RoleColors.Innocent
+            local v = ensurePlayerVisual(plr)
+
+            if st.Chams and char then
+                local hl = ChamsHighlights[plr]
+                if not hl or hl.Adornee ~= char then
+                    if hl then hl:Destroy() end
+                    hl = Instance.new("Highlight"); hl.Name = "MendoChams"; hl.Adornee = char; hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillTransparency = 0.45; hl.OutlineTransparency = 0.05; hl.Parent = char
+                    ChamsHighlights[plr] = hl
+                end
+                hl.FillColor, hl.OutlineColor = col, col
+            elseif ChamsHighlights[plr] then
+                ChamsHighlights[plr]:Destroy(); ChamsHighlights[plr] = nil
+            end
+
+            if char and root and hum and hum.Health > 0 then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+                if onScreen and screenPos.Z > 0 then
+                    v.arrow.Visible = false
+                    local dist = myRoot and math.floor((root.Position - myRoot.Position).Magnitude) or 0
+                    local height = math.clamp(2200 / math.max(screenPos.Z, 1), 26, 220)
+                    local width = height * 0.62
+
+                    if st.Boxes then
+                        v.box.Visible = true; v.box.Size = UDim2.new(0, width, 0, height); v.box.Position = UDim2.new(0, screenPos.X - width / 2, 0, screenPos.Y - height / 2); v.boxStroke.Color = col
+                    else v.box.Visible = false end
+
+                    if st.Health then
+                        local pct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                        v.hpBack.Visible = true; v.hpBack.Size = UDim2.new(0, 4, 0, height); v.hpBack.Position = UDim2.new(0, screenPos.X - width / 2 - 7, 0, screenPos.Y - height / 2)
+                        v.hpFill.Size = UDim2.new(1, 0, pct, 0); v.hpFill.Position = UDim2.new(0, 0, 1 - pct, 0)
+                        v.hpFill.BackgroundColor3 = Color3.fromRGB(235, 64, 52):Lerp(Color3.fromRGB(68, 208, 112), pct)
+                    else v.hpBack.Visible = false end
+
+                    local parts = {}
+                    if st.Names then table.insert(parts, plr.Name) end
+                    if st.Roles then table.insert(parts, "[" .. role .. "]") end
+                    if st.Distance then table.insert(parts, tostring(dist) .. "m") end
+
+                    if #parts > 0 then
+                        v.infoLbl.Visible = true; v.infoLbl.Text = table.concat(parts, " "); v.infoLbl.TextColor3 = st.Roles and col or Color3.fromRGB(245, 245, 250)
+                        v.infoLbl.Size = UDim2.new(0, 180, 0, 18); v.infoLbl.Position = UDim2.new(0, screenPos.X - 90, 0, screenPos.Y - height / 2 - 20)
+                    else v.infoLbl.Visible = false end
+
+                    if st.Tracers then
+                        local origin = Vector2.new(vpSize.X / 2, vpSize.Y)
+                        local target = Vector2.new(screenPos.X, screenPos.Y)
+                        local diff = target - origin
+                        local len = diff.Magnitude
+                        if len > 2 then
+                            v.tracer.Visible = true; v.tracer.Size = UDim2.new(0, len, 0, 1.5); v.tracer.Position = UDim2.new(0, (origin.X + target.X) / 2, 0, (origin.Y + target.Y) / 2)
+                            v.tracer.Rotation = math.deg(math.atan2(diff.Y, diff.X)); v.tracer.BackgroundColor3 = col
+                        else v.tracer.Visible = false end
+                    else v.tracer.Visible = false end
+                else
+                    v.box.Visible = false; v.hpBack.Visible = false; v.infoLbl.Visible = false; v.tracer.Visible = false
+                    if st.OffScreen then
+                        local rel = Camera.CFrame:PointToObjectSpace(root.Position)
+                        local angle = math.atan2(rel.Y, rel.X)
+                        local rad = math.min(vpSize.X, vpSize.Y) * 0.36
+                        v.arrow.Visible = true; v.arrow.Position = UDim2.new(0, vpSize.X / 2 + math.cos(angle) * rad, 0, vpSize.Y / 2 - math.sin(angle) * rad)
+                        v.arrow.Rotation = -math.deg(angle); v.arrow.TextColor3 = col
+                    else v.arrow.Visible = false end
+                end
+            else hidePlayerVisual(v) end
+        end
+    end
+
+    clearItemBillboards()
+    if st.CoinESP then
+        local coins = Hub.FindAllCoins()
+        for i = 1, math.min(#coins, 25) do makeItemBillboard(coins[i], "COIN", Color3.fromRGB(255, 215, 64)) end
+    end
+    if st.GunESP then
+        local gun = Hub.FindDroppedGun()
+        if gun then makeItemBillboard(gun, "GUN", Color3.fromRGB(90, 210, 255)) end
+    end
+    if st.TrapESP then
+        local traps = Hub.FindTraps()
+        for i = 1, math.min(#traps, 20) do makeItemBillboard(traps[i], "TRAP", Color3.fromRGB(255, 110, 80)) end
+    end
+end
+-- Mendo Hub Extended | Part 2
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+local Hub = getgenv().MendoHub
+
+local savedLighting, xrayApplied, lowDetailApplied = nil, false, false
+
+local function applyVisuals()
+    local st = Hub.State
+    if st.Fullbright or st.NoFog then
+        if not savedLighting then
+            savedLighting = {
+                Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
+                GlobalShadows = Lighting.GlobalShadows, FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart,
+            }
+        end
+        if st.Fullbright then
+            Lighting.Brightness = 2; Lighting.ClockTime = 14; Lighting.GlobalShadows = false
+        end
+        if st.NoFog then
+            Lighting.FogStart = 1e5; Lighting.FogEnd = 1e6
+            for _, eff in ipairs(Lighting:GetChildren()) do
+                if eff:IsA("Atmosphere") then eff.Density = 0 end
+            end
+        end
+    elseif savedLighting then
+        Lighting.Brightness = savedLighting.Brightness; Lighting.ClockTime = savedLighting.ClockTime
+        Lighting.GlobalShadows = savedLighting.GlobalShadows; Lighting.FogStart = savedLighting.FogStart; Lighting.FogEnd = savedLighting.FogEnd
+        savedLighting = nil
+    end
+
+    if st.FOVEnabled then Camera.FieldOfView = st.FOVValue end
+
+    if st.Xray and not xrayApplied then
+        xrayApplied = true
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and not Players:GetPlayerFromCharacter(obj.Parent) and obj.Name ~= "HumanoidRootPart" and obj.Transparency < 0.7 then
+                obj:SetAttribute("MendoOrigTrans", obj.Transparency)
+                obj.Transparency = 0.65
+            end
+        end
+    elseif not st.Xray and xrayApplied then
+        xrayApplied = false
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            local orig = obj:GetAttribute("MendoOrigTrans")
+            if orig ~= nil and obj:IsA("BasePart") then
+                obj.Transparency = orig; obj:SetAttribute("MendoOrigTrans", nil)
+            end
+        end
+    end
+
+    if st.LowDetail and not lowDetailApplied then
+        lowDetailApplied = true
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+                obj.Enabled = false
+            end
+        end
+    elseif not st.LowDetail and lowDetailApplied then
+        lowDetailApplied = false
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+                obj.Enabled = true
+            end
+        end
+    end
+end
+
+LocalPlayer.Idled:Connect(function()
+    if Hub.State.AntiAFK then
+        pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if Hub.State.InfJump then
+        local hum = Hub.GetHumanoid()
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+function Hub.TeleportTo(pos)
+    local root = Hub.GetRoot()
+    if root and pos then
+        root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero
+        root.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+    end
+end
+
+local function moveTowards(targetPos, speed, dt)
+    local root = Hub.GetRoot()
+    if not root or not targetPos then return end
+    if Hub.State.CoinMode == "Direct" then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.CFrame = CFrame.new(targetPos + Vector3.new(0, 1.5, 0))
+        return
+    end
+    local delta = targetPos - root.Position
+    local dist = delta.Magnitude
+    if dist < 1.2 then return end
+    local step = math.min(dist, speed * dt)
+    local nextPos = root.Position + delta.Unit * step
+    root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero
+    root.CFrame = CFrame.new(nextPos, nextPos + delta.Unit)
+end
+
+local function checkTriggerTarget()
+    local char = Hub.GetCharacter()
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not tool then return false end
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = { char }
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local origin = Camera.CFrame.Position
+    local hit = Workspace:Raycast(origin, Camera.CFrame.LookVector * 250, params)
+    if not hit or not hit.Instance then return false end
+    local model = hit.Instance:FindFirstAncestorOfClass("Model")
+    local plr = model and Players:GetPlayerFromCharacter(model)
+    if not plr or plr == LocalPlayer then return false end
+    local myRole, targetRole = Hub.GetRole(LocalPlayer), Hub.GetRole(plr)
+    if myRole == "Sheriff" then return targetRole == "Murderer"
+    elseif myRole == "Murderer" then return (hit.Instance.Position - origin).Magnitude <= 14 end
+    return false
+end
+
+RunService.RenderStepped:Connect(function(dt)
+    pcall(function()
+        Camera = Workspace.CurrentCamera or Camera
+        local root, hum, char, st = Hub.GetRoot(), Hub.GetHumanoid(), Hub.GetCharacter(), Hub.State
+        applyVisuals()
+
+        if hum then
+            if st.SpeedEnabled then hum.WalkSpeed = st.WalkSpeed end
+            if st.JumpEnabled then hum.UseJumpPower = true; hum.JumpPower = st.JumpPower end
+            if st.Bhop and hum.MoveDirection.Magnitude > 0 and hum.FloorMaterial ~= Enum.Material.Air then
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end
+
+        if st.Noclip and char then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+        end
+
+        if st.Fly and root and hum then
+            root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero
+            local dir = Vector3.zero
+            if hum.MoveDirection.Magnitude > 0 then
+                local flatLook = Vector3.new(Camera.CFrame.LookVector.X, 0, Camera.CFrame.LookVector.Z)
+                if flatLook.Magnitude > 0 then flatLook = flatLook.Unit end
+                local flatRight = Vector3.new(Camera.CFrame.RightVector.X, 0, Camera.CFrame.RightVector.Z)
+                if flatRight.Magnitude > 0 then flatRight = flatRight.Unit end
+                dir += (Camera.CFrame.LookVector * flatLook:Dot(hum.MoveDirection)) + (flatRight * flatRight:Dot(hum.MoveDirection))
+            end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+            if dir.Magnitude > 0 then
+                dir = dir.Unit
+                local nextPos = root.Position + dir * (st.FlySpeed * dt)
+                root.CFrame = CFrame.new(nextPos, nextPos + Camera.CFrame.LookVector)
+            else
+                root.CFrame = CFrame.new(root.Position, root.Position + Camera.CFrame.LookVector)
+            end
+        elseif st.Spinbot and root then
+            root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(st.SpinSpeed * dt * 15), 0)
+        end
+
+        if st.Magnet and root then
+            for _, coin in ipairs(Hub.FindAllCoins()) do
+                if (coin.Position - root.Position).Magnitude <= st.MagnetRadius then
+                    coin.CFrame = root.CFrame
+                end
+            end
+        end
+
+        if st.AutoGrabGun and root then
+            local gun = Hub.FindDroppedGun()
+            if gun then moveTowards(gun.Position, 60, dt) end
+        end
+
+        if st.SheriffAimbot and Hub.GetRole(LocalPlayer) == "Sheriff" then
+            local _, _, murdPart = Hub.FindMurderer()
+            if murdPart then
+                Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, murdPart.Position), math.clamp(dt * 18, 0, 1))
+            end
+        end
+
+        if st.TriggerBot and char then
+            local tool = char:FindFirstChildOfClass("Tool")
+            if tool and checkTriggerTarget() then tool:Activate() end
+        end
+
+        if st.AutoKill and root then
+            local _, targetRoot = Hub.FindMurderer()
+            if not targetRoot and Hub.GetRole(LocalPlayer) == "Murderer" then
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= LocalPlayer then
+                        local r, h = Hub.GetRoot(plr), Hub.GetHumanoid(plr)
+                        if r and h and h.Health > 0 then targetRoot = r; break end
+                    end
+                end
+            end
+            if targetRoot then
+                moveTowards(targetRoot.Position - targetRoot.CFrame.LookVector * 2.4, 65, dt)
+                local tool = char and char:FindFirstChildOfClass("Tool")
+                if tool then tool:Activate() end
+            end
+        elseif st.CoinFarm and root then
+            local coin = Hub.FindNearestCoin()
+            if coin then moveTowards(coin.Position, 45, dt)
+            elseif st.LobbyFarm then
+                local lobby = Workspace:FindFirstChild("Lobby")
+                local sp = lobby and lobby:FindFirstChildWhichIsA("SpawnLocation", true)
+                if sp then moveTowards(sp.Position, 35, dt) end
+            end
+        end
+
+        Hub.UpdateESP()
+    end)
+end)
+
+pcall(function()
+    local pg = LocalPlayer:WaitForChild("PlayerGui")
+    if pg:FindFirstChild("MendoHubUI") then pg.MendoHubUI:Destroy() end
+
+    local ui = Instance.new("ScreenGui")
+    ui.Name = "MendoHubUI"; ui.ResetOnSpawn = false; ui.Parent = pg
+
+    local watermark = Instance.new("TextLabel")
+    watermark.Size = UDim2.new(0, 140, 0, 26); watermark.Position = UDim2.new(0, 16, 0, 14)
+    watermark.BackgroundColor3 = Color3.fromRGB(20, 20, 24); watermark.Text = "Mendo"
+    watermark.TextColor3 = Color3.fromRGB(245, 245, 250); watermark.Font = Enum.Font.GothamBold; watermark.TextSize = 13
+    watermark.Visible = Hub.State.Watermark; watermark.Parent = ui
+    Instance.new("UICorner", watermark).CornerRadius = UDim.new(0, 8)
+    local wmStroke = Instance.new("UIStroke", watermark); wmStroke.Color = Hub.GetAccentColor()
+
+    local keybindBox = Instance.new("TextLabel")
+    keybindBox.Size = UDim2.new(0, 190, 0, 96); keybindBox.Position = UDim2.new(0, 16, 0.5, -48)
+    keybindBox.BackgroundColor3 = Color3.fromRGB(20, 20, 24); keybindBox.TextColor3 = Color3.fromRGB(220, 220, 232)
+    keybindBox.Font = Enum.Font.GothamMedium; keybindBox.TextSize = 11; keybindBox.TextYAlignment = Enum.TextYAlignment.Top
+    keybindBox.Visible = Hub.State.KeybindList; keybindBox.Parent = ui
+    Instance.new("UICorner", keybindBox).CornerRadius = UDim.new(0, 8)
+    Instance.new("UIStroke", keybindBox).Color = Color3.fromRGB(50, 50, 60)
+
+    local notifHolder = Instance.new("Frame")
+    notifHolder.Size = UDim2.new(0, 230, 0, 180); notifHolder.Position = UDim2.new(1, -246, 1, -196)
+    notifHolder.BackgroundTransparency = 1; notifHolder.Parent = ui
+    local nList = Instance.new("UIListLayout", notifHolder); nList.Padding = UDim.new(0, 6); nList.VerticalAlignment = Enum.VerticalAlignment.Bottom
+
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 500, 0, 320); main.Position = UDim2.new(0.5, -250, 0.5, -160)
+    main.BackgroundColor3 = Color3.fromRGB(22, 22, 25); main.BorderSizePixel = 0; main.Active = true; main.Draggable = true; main.Parent = ui
+    Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
+    Instance.new("UIStroke", main).Color = Color3.fromRGB(48, 48, 56)
+
+    local rail = Instance.new("Frame")
+    rail.Size = UDim2.new(0, 56, 1, 0); rail.BackgroundColor3 = Color3.fromRGB(18, 18, 21); rail.BorderSizePixel = 0; rail.Parent = main
+    Instance.new("UICorner", rail).CornerRadius = UDim.new(0, 12)
+
+    local logo = Instance.new("TextLabel")
+    logo.Size = UDim2.new(1, 0, 0, 44); logo.Position = UDim2.new(0, 0, 0, 4); logo.BackgroundTransparency = 1
+    logo.Text = "M"; logo.TextColor3 = Color3.fromRGB(240, 240, 245); logo.Font = Enum.Font.GothamBlack; logo.TextSize = 24; logo.Parent = rail
+
+    local navHolder = Instance.new("Frame")
+    navHolder.Size = UDim2.new(1, 0, 1, -54); navHolder.Position = UDim2.new(0, 0, 0, 52); navHolder.BackgroundTransparency = 1; navHolder.Parent = rail
+    local navLayout = Instance.new("UIListLayout", navHolder); navLayout.Padding = UDim.new(0, 8); navLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+    local div = Instance.new("Frame")
+    div.Size = UDim2.new(0, 1, 1, -16); div.Position = UDim2.new(0, 56, 0, 8); div.BackgroundColor3 = Color3.fromRGB(45, 45, 52); div.BorderSizePixel = 0; div.Parent = main
+
+    local head = Instance.new("Frame")
+    head.Size = UDim2.new(1, -68, 0, 34); head.Position = UDim2.new(0, 64, 0, 6); head.BackgroundTransparency = 1; head.Parent = main
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -90, 1, 0); title.BackgroundTransparency = 1; title.Text = "ESP"
+    title.TextColor3 = Color3.fromRGB(165, 165, 175); title.Font = Enum.Font.GothamBold; title.TextSize = 12; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = head
+
+    local hideBtn = Instance.new("TextButton")
+    hideBtn.Size = UDim2.new(0, 54, 0, 24); hideBtn.Position = UDim2.new(1, -54, 0.5, -12); hideBtn.BackgroundColor3 = Color3.fromRGB(58, 56, 68)
+    hideBtn.Text = "Hide"; hideBtn.TextColor3 = Color3.fromRGB(240, 240, 245); hideBtn.Font = Enum.Font.GothamSemibold; hideBtn.TextSize = 11; hideBtn.Parent = head
+    Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 12)
+
+    local reopen = Instance.new("TextButton")
+    reopen.Size = UDim2.new(0, 110, 0, 34); reopen.Position = UDim2.new(0, 16, 0, 48); reopen.BackgroundColor3 = Color3.fromRGB(22, 22, 25)
+    reopen.Text = "Mendo Hub"; reopen.TextColor3 = Color3.fromRGB(240, 240, 245); reopen.Font = Enum.Font.GothamBold; reopen.TextSize = 13
+    reopen.Visible = false; reopen.Active = true; reopen.Draggable = true; reopen.Parent = ui
+    Instance.new("UICorner", reopen).CornerRadius = UDim.new(0, 10); Instance.new("UIStroke", reopen).Color = Hub.GetAccentColor()
+
+    local function setMenuVisible(vis) main.Visible = vis; reopen.Visible = not vis end
+    hideBtn.MouseButton1Click:Connect(function() setMenuVisible(false) end)
+    reopen.MouseButton1Click:Connect(function() setMenuVisible(true) end)
+
+    UserInputService.InputBegan:Connect(function(input, gpe)
+        if not gpe and input.KeyCode.Name == tostring(Hub.State.MenuKey) then
+            setMenuVisible(not main.Visible)
+        end
+    end)
+
+    local body = Instance.new("Frame")
+    body.Size = UDim2.new(1, -72, 1, -46); body.Position = UDim2.new(0, 66, 0, 42); body.BackgroundTransparency = 1; body.Parent = main
+
+    local pages, tabs, activeTabBtn = {}, {}, nil
+
+    local function refreshAccent()
+        local acc = Hub.GetAccentColor()
+        wmStroke.Color = acc
+        if activeTabBtn then activeTabBtn.BackgroundColor3 = acc end
+    end
+
+    local function newSection(name, glyph)
+        local p = Instance.new("ScrollingFrame")
+        p.Name = name; p.Size = UDim2.new(1, 0, 1, 0); p.BackgroundTransparency = 1; p.BorderSizePixel = 0
+        p.ScrollBarThickness = 3; p.CanvasSize = UDim2.new(0, 0, 0, 0); p.AutomaticCanvasSize = Enum.AutomaticSize.Y; p.Visible = false; p.Parent = body
+        local l = Instance.new("UIListLayout", p); l.Padding = UDim.new(0, 7)
+        local pad = Instance.new("UIPadding", p); pad.PaddingTop = UDim.new(0, 4); pad.PaddingLeft = UDim.new(0, 4); pad.PaddingRight = UDim.new(0, 8); pad.PaddingBottom = UDim.new(0, 8)
+        pages[name] = p
+
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, 36, 0, 36); b.BackgroundColor3 = Hub.GetAccentColor(); b.BackgroundTransparency = 1
+        b.Text = glyph; b.TextColor3 = Color3.fromRGB(160, 160, 172); b.Font = Enum.Font.GothamBold; b.TextSize = 15; b.Parent = navHolder
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+
+        b.MouseButton1Click:Connect(function()
+            title.Text = string.upper(name)
+            for pn, pf in pairs(pages) do pf.Visible = (pn == name) end
+            for tn, tb in pairs(tabs) do
+                local act = (tn == name)
+                tb.BackgroundTransparency = act and 0 or 1; tb.BackgroundColor3 = Hub.GetAccentColor()
+                tb.TextColor3 = act and Color3.fromRGB(245, 245, 255) or Color3.fromRGB(160, 160, 172)
+                if act then activeTabBtn = tb end
+            end
+        end)
+        tabs[name] = b
+        return p
+    end
+
+    local function newSwitch(page, label, key, extraFn)
+        local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Parent = page
+        local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(1, -62, 1, 0); lbl.Position = UDim2.new(0, 2, 0, 0); lbl.BackgroundTransparency = 1
+        lbl.Text = label; lbl.TextColor3 = Color3.fromRGB(225, 225, 232); lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 13; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+
+        local tr = Instance.new("TextButton"); tr.Size = UDim2.new(0, 44, 0, 22); tr.Position = UDim2.new(1, -48, 0.5, -11)
+        tr.BackgroundColor3 = Hub.State[key] and Color3.fromRGB(142, 134, 176) or Color3.fromRGB(235, 235, 240); tr.Text = ""; tr.AutoButtonColor = false; tr.Parent = row
+        Instance.new("UICorner", tr).CornerRadius = UDim.new(1, 0)
+
+        local kb = Instance.new("Frame"); kb.Size = UDim2.new(0, 16, 0, 16)
+        kb.Position = Hub.State[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+        kb.BackgroundColor3 = Hub.State[key] and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(32, 32, 36); kb.Parent = tr
+        Instance.new("UICorner", kb).CornerRadius = UDim.new(1, 0)
+
+        tr.MouseButton1Click:Connect(function()
+            Hub.State[key] = not Hub.State[key]
+            local act = Hub.State[key]
+            tr.BackgroundColor3 = act and Color3.fromRGB(142, 134, 176) or Color3.fromRGB(235, 235, 240)
+            kb.Position = act and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+            kb.BackgroundColor3 = act and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(32, 32, 36)
+            if extraFn then pcall(extraFn, act) end
+            Hub.SaveConfig()
+        end)
+    end
+
+    local function newCycleButton(page, label, getTextFn, onClickFn)
+        local b = Instance.new("TextButton"); b.Size = UDim2.new(1, 0, 0, 30); b.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+        b.Text = label .. ": " .. tostring(getTextFn()); b.TextColor3 = Color3.fromRGB(225, 225, 232); b.Font = Enum.Font.GothamMedium; b.TextSize = 12; b.Parent = page
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7); Instance.new("UIStroke", b).Color = Color3.fromRGB(55, 55, 65)
+        b.MouseButton1Click:Connect(function()
+            pcall(onClickFn); b.Text = label .. ": " .. tostring(getTextFn()); Hub.SaveConfig()
+        end)
+    end
+
+    local pESP = newSection("ESP", "E")
+    for _, n in ipairs({ "Boxes", "Names", "Roles", "Distance", "Health", "Tracers", "Chams", "OffScreen", "Coin ESP", "Gun ESP", "Trap ESP" }) do
+        newSwitch(pESP, n, string.gsub(n, " ", ""))
+    end
+
+    local pFarm = newSection("Farm", "F")
+    newSwitch(pFarm, "Coin Farm", "CoinFarm")
+    newCycleButto
